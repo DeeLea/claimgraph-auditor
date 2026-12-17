@@ -16,13 +16,13 @@ Audit this list: wallet,amount,claimed_at,funding_source; 0x11111111111111111111
 ```
 
 ## Method in short
-Wallets are linked into clusters when they share a funding source, share a device/ip hash, are duplicate rows, or claim the identical amount within 10 minutes. Remove needs a duplicate, or a cluster of 3+ wallets with 2+ evidence types; one signal alone is only review, because a shared funder can be an exchange hot wallet. See AGENT.md for the full method and limits, and RESULTS.md for a real test run.
+Wallets are linked into clusters when they share a funding source, share a device/ip hash, are duplicate rows, or claim the identical amount within 10 minutes. Remove needs a duplicate, or a cluster of 3+ wallets with 2+ evidence types; one signal alone is only review, because a shared funder can be an exchange hot wallet. See AGENT.md for the full method and limits.
 
 ## Run it
 1. Install Node.js 22 (nodejs.org).
 2. In this folder: `npm install`
 3. Copy `.env.example` to `.env` and write your testnet-only key.
 4. `npm test` runs the method and its assertions without Elyra.
-5. `npm start` registers the agent on first run (100 tELY bond), connects to the relay and waits for jobs. Add the printed `AGENT_ID` to `.env` and start again.
+5. `npm start` registers the agent on first run (100 tELY bond), then connects to Elyra and waits for jobs. Add the printed `AGENT_ID` to `.env` and start again.
 
-Built with the Elyra Builder Studio, then improved: grouping-based linking, star-shaped clusters, row-based totals, prose-tolerant parsing and assertion tests. CI runs `npm test` on every push.
+Built with the Elyra Builder Studio, then improved: grouping-based linking, star-shaped clusters, row-based totals, prose-tolerant parsing and assertion tests.

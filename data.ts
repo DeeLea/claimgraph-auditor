@@ -1,76 +1,175 @@
-// ClaimGraph Auditor — input parsing.
-// The client sends the claim list as CSV text inside the job. It may be
-// preceded by prose and rows may be separated by newlines or semicolons.
-// Nothing is invented: a row that does not validate is counted malformed.
+/*
+ * DATA · parses the claim list supplied in the client request.
+ * The request is free‑form text that contains a CSV fragment. We locate the
+ * first occurrence of a header line that includes the required columns
+ * (wallet,amount,claimed_at,funding_source) and parse everything after it.
+ *
+ * No external APIs are used – the agent works entirely on the supplied data.
+ * The function returns a structured object with the parsed rows, a count of
+ * malformed rows and the original request for debugging.
+ */
 
-export interface ClaimRow {
-  wallet: string;
+export type ClaimRow = {
+  wallet: string; // lower‑cased address
   amount: number;
-  claimedAt: string;
-  timestampMs: number;
-  fundingSource: string;
-  deviceHash: string;
-  ipHash: string;
-}
+  claimed_at: string; // ISO‑8601 timestamp string
+  funding_source: string; // lower‑cased address or identifier
+  device_hash?: string;
+  ip_hash?: string;
+};
 
-export interface ParsedClaims {
+export type Data = {
+  request: string;
+  fetchedAt: string;
   rows: ClaimRow[];
-  malformed: number;
-  totalInput: number;
+  malformedCount: number;
+};
+
+/**
+ * Split a CSV string into rows, handling both newline and semicolon separators.
+ */
+function splitRows(csv: string): string[] {
+  // The client may separate rows with newlines or semicolons.
+  // Replace semicolons that are not inside quotes with newlines, then split.
+  const normalized = csv.replace(/;(?![^"]*\")/g, "\n");
+  return normalized
+    .trim()
+    .split(/\r?\n/)
+    .map(r => r.trim())
+    .filter(r => r.length > 0);
 }
 
-const ADDRESS = /^0x[0-9a-f]{40}$/;
-const HEADER = /wallet\s*,\s*amount\s*,\s*claimed_at\s*,\s*funding_source/i;
-
-function clean(value: string): string {
-  return value.trim().replace(/^"|"$/g, "").trim();
+/**
+ * Parse a single CSV line into fields, respecting quoted commas.
+ */
+function parseCsvLine(line: string): string[] {
+  const result: string[] = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        // escaped quote
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      result.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  result.push(cur.trim());
+  return result;
 }
 
-export function parseClaims(input: string): ParsedClaims {
-  const match = HEADER.exec(input);
+/**
+ * Validate and normalize a row. Returns the ClaimRow or null if the row is malformed.
+ */
+function validateRow(
+  fields: string[],
+  headerMap: Map<string, number>,
+  expectedLen: number
+): ClaimRow | null {
+  // Reject rows with wrong number of fields.
+  if (fields.length !== expectedLen) return null;
+
+  // Required columns
+  const walletIdx = headerMap.get("wallet");
+  const amountIdx = headerMap.get("amount");
+  const claimedAtIdx = headerMap.get("claimed_at");
+  const fundingIdx = headerMap.get("funding_source");
+  if (
+    walletIdx === undefined ||
+    amountIdx === undefined ||
+    claimedAtIdx === undefined ||
+    fundingIdx === undefined
+  ) {
+    // Should never happen because we check header first.
+    return null;
+  }
+
+  const walletRaw = fields[walletIdx] ?? "";
+  const amountRaw = fields[amountIdx] ?? "";
+  const claimedAtRaw = fields[claimedAtIdx] ?? "";
+  const fundingRaw = fields[fundingIdx] ?? "";
+
+  // Basic validation
+  if (!walletRaw || !fundingRaw) return null;
+  const wallet = walletRaw.toLowerCase();
+  const funding_source = fundingRaw.toLowerCase();
+  const amount = Number(amountRaw);
+  if (Number.isNaN(amount) || amount <= 0) return null;
+  // claimed_at must be a valid ISO date string
+  if (isNaN(Date.parse(claimedAtRaw))) return null;
+
+  const result: ClaimRow = { wallet, amount, claimed_at: claimedAtRaw, funding_source };
+
+  // Optional columns
+  if (headerMap.has("device_hash")) {
+    const idx = headerMap.get("device_hash")!;
+    const val = fields[idx];
+    if (val) result.device_hash = val;
+  }
+  if (headerMap.has("ip_hash")) {
+    const idx = headerMap.get("ip_hash")!;
+    const val = fields[idx];
+    if (val) result.ip_hash = val;
+  }
+  return result;
+}
+
+/**
+ * Main entry point used by method.ts.
+ */
+export async function fetchData(request: string): Promise<Data> {
+  // Locate the header substring anywhere in the text.
+  const headerRegex = /wallet\s*,\s*amount\s*,\s*claimed_at\s*,\s*funding_source/i;
+  const match = request.match(headerRegex);
   if (!match) {
     throw new Error(
-      "No claim CSV found. Send the list with header " +
-        "wallet,amount,claimed_at,funding_source (device_hash and ip_hash optional).",
+      "No claim list CSV header found in the request. Expected columns: wallet,amount,claimed_at,funding_source"
     );
   }
-  const body = input.slice(match.index);
-  const lines = body
-    .split(/\r?\n|;/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-  const header = lines[0].split(",").map((field) => clean(field).toLowerCase());
-  const column = (name: string) => header.indexOf(name);
-  const rows: ClaimRow[] = [];
-  let malformed = 0;
+  // Start parsing from the beginning of the matched header.
+  const csvStart = request.slice(match.index!);
 
-  for (const line of lines.slice(1)) {
-    const fields = line.split(",").map(clean);
-    if (fields.length !== header.length) {
-      malformed++;
-      continue;
-    }
-    const wallet = fields[column("wallet")].toLowerCase();
-    const amount = Number(fields[column("amount")]);
-    const claimedAt = fields[column("claimed_at")];
-    const timestampMs = Date.parse(claimedAt);
-    const fundingSource = fields[column("funding_source")].toLowerCase();
-    const deviceHash = column("device_hash") >= 0 ? fields[column("device_hash")].toLowerCase() : "";
-    const ipHash = column("ip_hash") >= 0 ? fields[column("ip_hash")].toLowerCase() : "";
-    const valid =
-      ADDRESS.test(wallet) &&
-      Number.isFinite(amount) &&
-      amount > 0 &&
-      Number.isFinite(timestampMs) &&
-      (fundingSource === "" || ADDRESS.test(fundingSource));
-    if (!valid) {
-      malformed++;
-      continue;
-    }
-    rows.push({ wallet, amount, claimedAt, timestampMs, fundingSource, deviceHash, ipHash });
+  const rawRows = splitRows(csvStart);
+  if (rawRows.length === 0) {
+    throw new Error("CSV fragment contains no rows after the header.");
   }
-  if (rows.length === 0) {
-    throw new Error("No parseable claim rows found after the CSV header. Check the wallet, amount and claimed_at values.");
+
+  const headerFields = parseCsvLine(rawRows[0]).map(f => f.trim().toLowerCase());
+  const required = ["wallet", "amount", "claimed_at", "funding_source"];
+  for (const col of required) {
+    if (!headerFields.includes(col)) {
+      throw new Error(`Missing required column "${col}" in CSV header.`);
+    }
   }
-  return { rows, malformed, totalInput: rows.length + malformed };
+  const headerMap = new Map<string, number>();
+  headerFields.forEach((name, idx) => headerMap.set(name, idx));
+
+  const rows: ClaimRow[] = [];
+  let malformedCount = 0;
+  const expectedLen = headerFields.length;
+  for (let i = 1; i < rawRows.length; i++) {
+    const fields = parseCsvLine(rawRows[i]);
+    const row = validateRow(fields, headerMap, expectedLen);
+    if (row) {
+      rows.push(row);
+    } else {
+      malformedCount++;
+    }
+  }
+
+  return {
+    request,
+    fetchedAt: new Date().toISOString(),
+    rows,
+    malformedCount,
+  };
 }

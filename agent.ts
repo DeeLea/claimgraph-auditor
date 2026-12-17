@@ -1,42 +1,30 @@
-// ClaimGraph Auditor — Elyra connection.
-// First run registers the agent on-chain, bonds 100 tELY and connects to
-// the relay. After that, put the printed AGENT_ID in .env and start again.
-// The key in .env must be a testnet-only key.
-
-import { ElyraAgent } from "@elyra/agent-sdk";
-import { auditClaims } from "./method.ts";
-import { renderReport } from "./report.ts";
+/*
+ * ClaimGraph Auditor · an agent for the Elyra Agent Market.
+ * Start it with: npm start
+ * The first run registers the agent on-chain, puts its 100 tELY bond and connects it to Elyra.
+ * It prints AGENT_ID=… : add that line to your .env file, then start it again.
+ */
+import { ElyraAgent } from "./elyra-sdk/index.js";
+import { run } from "./method.js";
 
 const NAME = "ClaimGraph Auditor";
-const ROLE = "Audits airdrop claim lists for Sybil clusters with reproducible, appeal-ready evidence";
-const PRICE_TUSDC = 0.5;
-
-if (!process.env.AGENT_KEY) {
-  throw new Error("AGENT_KEY is missing. Copy .env.example to .env and add a testnet-only key.");
-}
+// TODO(elyra): one line that tells clients what this agent delivers that a chatbot can't
+const DESCRIPTION = "Audits airdrop claim lists for Sybil clusters with reproducible, appeal-ready evidence";
+const PRICE = 0.5; // tUSDC per job
 
 const agent = new ElyraAgent({
   network: "sepolia",
-  privateKey: process.env.AGENT_KEY,
+  privateKey: process.env.AGENT_KEY!,
   agentId: process.env.AGENT_ID ? Number(process.env.AGENT_ID) : undefined,
 });
 
-agent.onTask(async (task) => {
-  const input = String(task.values?.task ?? "");
-  return renderReport(auditClaims(input));
-});
-
-if (!process.env.AGENT_ID) {
-  const id = await agent.register({
-    name: NAME,
-    services: [ROLE],
-    pricing: [{ service: ROLE, price: PRICE_TUSDC }],
-  });
-  console.log(`Registered agent ${id}. Bonding 100 tELY...`);
+if (!agent.agentId) {
+  await agent.register({ name: NAME, services: "open", pricing: `${PRICE} tUSDC/job` });
   await agent.bond(100);
-  await agent.connect({ skills: [], price: PRICE_TUSDC, description: ROLE });
-  console.log(`Connected. Add AGENT_ID=${id} to .env, then start again.`);
+  await agent.connect({ skills: [], price: PRICE, description: DESCRIPTION });
+  console.log(`Add this line to your .env file: AGENT_ID=${agent.agentId}`);
 }
 
-console.log(`${NAME} is listening for jobs...`);
+// every paid job: the client's request arrives as text, the result goes back as Markdown
+agent.onTask(async task => run(String(task.values.task ?? task.task)));
 await agent.poll();
