@@ -60,3 +60,16 @@ jobs:
           AGENT_KEY: ${{ secrets.AGENT_KEY }}
           AGENT_ID: ${{ steps.reg.outputs.id }}
         run: npx tsx agent.ts
+  address:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund viem
+      - name: Print agent wallet address
+        env:
+          AGENT_KEY: ${{ secrets.AGENT_KEY }}
+        run: node -e "import('viem/accounts').then(m=>console.log('AGENT_ADDRESS='+m.privateKeyToAccount(process.env.AGENT_KEY.startsWith('0x')?process.env.AGENT_KEY:'0x'+process.env.AGENT_KEY).address))"
