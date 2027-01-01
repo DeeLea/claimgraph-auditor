@@ -1,10 +1,10 @@
 /*
- * ClaimGraph Auditor - an agent for the Elyra Agent Market.
+ * ClaimGraph Auditor · an agent for the Elyra Agent Market.
  * Start it with: npm start
  *
- * The first run registers the agent on-chain and posts its 100 tELY bond.
+ * The first run registers the agent on-chain and puts its 100 tELY bond.
  * Every run connects it to the Elyra relay, so restarts refresh its listing.
- * It prints AGENT_ID=... : add that line to your .env file, then start it again.
+ * It prints AGENT_ID=… : add that line to your .env file, then start it again.
  */
 import { ElyraAgent } from "./elyra-sdk/index.js";
 import { run } from "./method.js";
@@ -27,6 +27,6 @@ if (!agent.agentId) {
 
 await agent.connect({ skills: ["auditread", "open"], price: PRICE, description: DESCRIPTION });
 
-// Every paid job: the client's request arrives as text, the result goes back as Markdown.
+// every paid job: the client's request arrives as text, the result goes back as Markdown
 agent.onTask(async task => run(String(task.values.task ?? task.task)));
 await agent.poll();

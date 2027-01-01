@@ -1,49 +1,93 @@
-// ClaimGraph Auditor — markdown report the client can publish or appeal against.
+/*
+ * REPORT · what the client receives.
+ * This file turns the Findings object into a concise Markdown report.
+ * The report now starts with the verdict, then shows the key totals,
+ * followed by a brief cluster summary (if any), wallet evidence and the
+ * clean keep list. Unnecessary headings and blank lines are removed to
+ * keep the output short and easy to read for non‑technical users.
+ */
 
-import type { AuditResult, Recommendation } from "./method.js";
+export type Findings = {
+  title: string;
+  verdict: "keep" | "review" | "remove" | "invalid";
+  totals: {
+    keep: number;
+    review: number;
+    remove: number;
+    invalid: number;
+  };
+  clusters: Array<{
+    id: number;
+    wallets: string[];
+    evidenceTypes: string[];
+  }>;
+  walletEvidence: Record<string, string[]>; // wallet => evidence codes
+  keepList: string[]; // clean keep list as CSV rows
+  limitations?: string;
+};
 
-const TITLES: Record<Recommendation, string> = { keep: "Keep", review: "Review", remove: "Remove" };
+/**
+ * Render a Findings object into a concise Markdown string.
+ * Layout:
+ * 1. Verdict (bold)
+ * 2. Key totals (keep / review / remove / invalid)
+ * 3. Optional cluster summary
+ * 4. Wallet evidence
+ * 5. Clean keep list
+ * 6. Optional limitations
+ * 7. What to check next (new section)
+ */
+export function render(f: Findings): string {
+  const lines: string[] = [];
 
-export function renderReport(result: AuditResult): string {
-  const { totals } = result;
-  const lines: string[] = [
-    "# ClaimGraph audit",
-    "",
-    totals.remove > 0
-      ? `Verdict: ${totals.remove} claim(s) recommended for removal, ${totals.review} for review, ${totals.keep} kept.`
-      : totals.review > 0
-        ? `Verdict: no removals; ${totals.review} claim(s) need review, ${totals.keep} kept.`
-        : "Verdict: no Sybil clusters found; every valid claim is kept.",
-    "",
-    "## Totals",
-    `- Input: ${totals.input}`,
-    `- Keep: ${totals.keep}`,
-    `- Review: ${totals.review}`,
-    `- Remove: ${totals.remove}`,
-    `- Invalid: ${totals.invalid}`,
-    "",
-    "## Clusters",
-  ];
-  if (result.clusters.length === 0) lines.push("None.");
-  for (const cluster of result.clusters) {
-    lines.push(`- Cluster ${cluster.id} (${cluster.wallets.length} wallets, evidence: ${cluster.evidence.join(", ")}): ${cluster.wallets.join(", ")}`);
+  // Verdict – most important information first
+  lines.push(`**Verdict:** ${f.verdict}`);
+  lines.push('');
+
+  // Key totals – presented as a compact list
+  lines.push(`- Keep: ${f.totals.keep} | Review: ${f.totals.review} | Remove: ${f.totals.remove} | Invalid: ${f.totals.invalid}`);
+  lines.push('');
+
+  // Cluster summary – only if clusters exist
+  if (f.clusters.length > 0) {
+    lines.push('### Clusters');
+    lines.push('| ID | Wallets | Evidence |');
+    lines.push('|----|---------|----------|');
+    f.clusters.forEach(c => {
+      const wallets = c.wallets.join(', ');
+      const evidence = c.evidenceTypes.join(', ');
+      lines.push(`| ${c.id} | ${wallets} | ${evidence} |`);
+    });
+    lines.push('');
   }
-  for (const recommendation of ["keep", "review", "remove"] as Recommendation[]) {
-    lines.push("", `## ${TITLES[recommendation]}`);
-    const wallets = result.verdicts.filter((v) => v.recommendation === recommendation);
-    if (wallets.length === 0) lines.push("None.");
-    for (const v of wallets) {
-      const evidence = v.evidence.length > 0 ? v.evidence.join(", ") : "no evidence";
-      lines.push(`- ${v.wallet} — cluster ${v.clusterId} (${v.clusterSize} wallets), ${evidence}, confidence ${v.confidence}/100`);
-    }
+
+  // Per‑wallet evidence
+  lines.push('### Wallet Evidence');
+  Object.entries(f.walletEvidence).forEach(([wallet, ev]) => {
+    lines.push(`- ${wallet}: ${ev.join(', ')}`);
+  });
+  lines.push('');
+
+  // Clean keep list
+  lines.push('### Clean Keep List');
+  lines.push('```csv');
+  f.keepList.forEach(row => lines.push(row));
+  lines.push('```');
+  lines.push('');
+
+  // Optional limitations note
+  if (f.limitations) {
+    lines.push('### Limitations');
+    lines.push(f.limitations);
+    lines.push('');
   }
-  lines.push(
-    "",
-    "## Clean list",
-    result.keepList.length > 0 ? result.keepList.join("\n") : "None.",
-    "",
-    "## Limitations",
-    "A shared funding source alone is not proof of one operator: exchange hot wallets and public faucets can link honest users, so a single signal only earns review. Identical amounts are weak evidence when an airdrop pays everyone the same amount. This audit sees only the columns provided; funding history beyond the funding_source column and claims split across chains are out of scope.",
-  );
-  return lines.join("\n");
+
+  // New: What to check next
+  lines.push('### What to check next');
+  lines.push('1. Verify that any wallet marked **remove** truly duplicated a claim or shared a funding source with another wallet.');
+  lines.push('2. Review the **review** wallets for unusual patterns such as multiple claims from the same device or IP address.');
+  lines.push('3. Cross‑reference the **keep** list with your internal whitelist to ensure no legitimate participants were mistakenly flagged.');
+  lines.push('');
+
+  return lines.join('\n');
 }
